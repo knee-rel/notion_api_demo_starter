@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inventory Tracker — Notion Demo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .stock-ok    { background-color: #dcfce7; color: #166534; }
+    .stock-low   { background-color: #fef9c3; color: #854d0e; }
+    .stock-empty { background-color: #fee2e2; color: #991b1b; }
+    .status-Pending { background-color: #fef9c3; color: #854d0e; }
+    .status-Ordered { background-color: #dbeafe; color: #1e40af; }
+    .status-Done    { background-color: #dcfce7; color: #166534; }
+    .fade-in { animation: fadeIn 0.3s ease-in; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .spinner { border: 3px solid #e5e7eb; border-top-color: #6366f1; border-radius: 50%; width: 20px; height: 20px; animation: spin 0.7s linear infinite; display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans">
+
+  <!-- Header -->
+  <header class="bg-indigo-700 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight">Inventory Tracker</h1>
+        <p class="text-indigo-200 text-sm">Powered by Notion API</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="last-updated" class="text-indigo-300 text-xs hidden"></span>
+        <button onclick="refreshAll()" class="bg-indigo-500 hover:bg-indigo-400 text-white text-sm px-4 py-2 rounded-lg transition">
+          Refresh
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-6 py-8 space-y-8">
+
+    <!-- Toast notification -->
+    <div id="toast" class="fixed top-4 right-4 z-50 hidden max-w-sm"></div>
+
+    <!-- Summary Cards -->
+    <section>
+      <h2 class="text-lg font-semibold text-gray-700 mb-3">Overview</h2>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4" id="summary-cards">
+        <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
+          <p class="text-xs text-gray-500 uppercase tracking-wide">Today's Revenue</p>
+          <p id="stat-revenue" class="text-2xl font-bold text-indigo-600 mt-1">—</p>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
+          <p class="text-xs text-gray-500 uppercase tracking-wide">Sales Today</p>
+          <p id="stat-sales" class="text-2xl font-bold text-indigo-600 mt-1">—</p>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
+          <p class="text-xs text-gray-500 uppercase tracking-wide">Low Stock Items</p>
+          <p id="stat-lowstock" class="text-2xl font-bold text-yellow-500 mt-1">—</p>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
+          <p class="text-xs text-gray-500 uppercase tracking-wide">Inventory Value</p>
+          <p id="stat-value" class="text-2xl font-bold text-green-600 mt-1">—</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- Inventory Table (2/3 width) -->
+      <section class="lg:col-span-2 bg-white rounded-xl shadow-sm border border-gray-100">
+        <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+          <h2 class="text-lg font-semibold">Inventory</h2>
+          <button onclick="openAddProductModal()" class="text-sm bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg transition">
+            + Add Product
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase text-gray-500 tracking-wide">
+              <tr>
+                <th class="px-6 py-3 text-left">Product</th>
+                <th class="px-6 py-3 text-left">Category</th>
+                <th class="px-6 py-3 text-center">Stock</th>
+                <th class="px-6 py-3 text-center">Price</th>
+                <th class="px-6 py-3 text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody id="inventory-table" class="divide-y divide-gray-50">
+              <tr><td colspan="5" class="px-6 py-8 text-center text-gray-400">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Right Column -->
+      <div class="space-y-6">
+
+        <!-- Log a Sale -->
+        <section class="bg-white rounded-xl shadow-sm border border-gray-100">
+          <div class="px-6 py-4 border-b border-gray-100">
+            <h2 class="text-lg font-semibold">Log a Sale</h2>
+          </div>
+          <form id="sale-form" onsubmit="submitSale(event)" class="p-6 space-y-4">
+            <div>
+              <label class="block text-xs font-medium text-gray-600 mb-1">Product</label>
+              <select id="sale-product" required
+                class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                <option value="">Select a product...</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-gray-600 mb-1">Quantity</label>
+              <input id="sale-quantity" type="number" min="1" required placeholder="e.g. 2"
+                class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-gray-600 mb-1">Cashier Name</label>
+              <input id="sale-cashier" type="text" placeholder="e.g. Ana"
+                class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+            </div>
+            <button type="submit" id="sale-btn"
+              class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium px-4 py-2.5 rounded-lg transition">
+              Record Sale
+            </button>
+          </form>
+        </section>
+
+        <!-- Low Stock Alerts -->
+        <section class="bg-white rounded-xl shadow-sm border border-gray-100">
+          <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+            <h2 class="text-lg font-semibold">Low Stock Alerts</h2>
+            <span id="alert-count" class="bg-red-100 text-red-700 text-xs font-bold px-2 py-0.5 rounded-full hidden">0</span>
+          </div>
+          <div id="alerts-list" class="p-4 space-y-2">
+            <p class="text-sm text-gray-400 text-center py-4">Loading...</p>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+    <!-- Recent Sales Log -->
+    <section class="bg-white rounded-xl shadow-sm border border-gray-100">
+      <div class="px-6 py-4 border-b border-gray-100">
+        <h2 class="text-lg font-semibold">Recent Sales</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-gray-50 text-xs uppercase text-gray-500 tracking-wide">
+            <tr>
+              <th class="px-6 py-3 text-left">Sale ID</th>
+              <th class="px-6 py-3 text-left">Date</th>
+              <th class="px-6 py-3 text-center">Qty</th>
+              <th class="px-6 py-3 text-right">Total</th>
+              <th class="px-6 py-3 text-left">Cashier</th>
+            </tr>
+          </thead>
+          <tbody id="sales-table" class="divide-y divide-gray-50">
+            <tr><td colspan="5" class="px-6 py-8 text-center text-gray-400">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Add Product Modal -->
+  <div id="add-product-modal" class="fixed inset-0 bg-black bg-opacity-40 z-40 hidden items-center justify-center flex">
+    <div class="bg-white rounded-2xl shadow-xl p-8 w-full max-w-md fade-in">
+      <div class="flex items-center justify-between mb-6">
+        <h3 class="text-lg font-bold">Add New Product</h3>
+        <button onclick="closeAddProductModal()" class="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+      </div>
+      <form id="add-product-form" onsubmit="submitAddProduct(event)" class="space-y-4">
+        <div class="grid grid-cols-2 gap-4">
+          <div class="col-span-2">
+            <label class="block text-xs font-medium text-gray-600 mb-1">Product Name *</label>
+            <input id="ap-name" type="text" required placeholder="e.g. Royal Tru-Orange"
+              class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">Category</label>
+            <select id="ap-category"
+              class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
+              <option>Drinks</option>
+              <option>Snacks</option>
+              <option>Supplies</option>
+              <option>General</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">Unit Price (₱) *</label>
+            <input id="ap-price" type="number" min="0" step="0.01" required placeholder="e.g. 15"
+              class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">Starting Stock *</label>
+            <input id="ap-stock" type="number" min="0" required placeholder="e.g. 50"
+              class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">Low Stock Alert At</label>
+            <input id="ap-threshold" type="number" min="0" placeholder="e.g. 5"
+              class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+          </div>
+          <div class="col-span-2">
+            <label class="block text-xs font-medium text-gray-600 mb-1">Reorder Amount</label>
+            <input id="ap-reorder" type="number" min="0" placeholder="e.g. 20"
+              class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+          </div>
+        </div>
+        <button type="submit" id="ap-btn"
+          class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium px-4 py-2.5 rounded-lg transition mt-2">
+          Add Product
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const API = "";
+    let productsCache = [];
+
+    // ─── Toast ────────────────────────────────────────────────────────────────
+
+    function showToast(message, type = "success") {
+      const toast = document.getElementById("toast");
+      const colors = {
+        success: "bg-green-600",
+        error:   "bg-red-600",
+        info:    "bg-blue-600",
+        warning: "bg-yellow-500",
+      };
+      toast.className = `fixed top-4 right-4 z-50 max-w-sm text-white text-sm px-5 py-3 rounded-xl shadow-lg fade-in ${colors[type] || colors.success}`;
+      toast.textContent = message;
+      toast.classList.remove("hidden");
+      setTimeout(() => toast.classList.add("hidden"), 4000);
+    }
+
+    function setLoading(btnId, loading) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      btn.disabled = loading;
+      btn.innerHTML = loading
+        ? `<span class="spinner"></span>`
+        : btn.dataset.label || btn.textContent;
+      if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+    }
+
+    // ─── Fetch helpers ────────────────────────────────────────────────────────
+
+    async function apiFetch(path, options = {}) {
+      const res = await fetch(API + path, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+
+    // ─── Summary ──────────────────────────────────────────────────────────────
+
+    async function loadSummary() {
+      try {
+        const s = await apiFetch("/api/summary");
+        document.getElementById("stat-revenue").textContent = `₱${s.todayRevenue.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`;
+        document.getElementById("stat-sales").textContent = `${s.todaySalesCount} txn`;
+        document.getElementById("stat-lowstock").textContent = s.lowStockCount;
+        document.getElementById("stat-value").textContent = `₱${s.totalInventoryValue.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`;
+      } catch (err) {
+        console.error("Summary error:", err);
+      }
+    }
+
+    // ─── Inventory ────────────────────────────────────────────────────────────
+
+    async function loadInventory() {
+      try {
+        const products = await apiFetch("/api/inventory");
+        productsCache = products;
+        renderInventoryTable(products);
+        renderProductDropdown(products);
+        updateLastUpdated();
+      } catch (err) {
+        document.getElementById("inventory-table").innerHTML =
+          `<tr><td colspan="5" class="px-6 py-8 text-center text-red-500">Error: ${err.message}</td></tr>`;
+      }
+    }
+
+    function stockClass(product) {
+      if (product.stock === 0) return "stock-empty";
+      if (product.isLow) return "stock-low";
+      return "stock-ok";
+    }
+
+    function stockLabel(product) {
+      if (product.stock === 0) return "Out";
+      if (product.isLow) return "Low";
+      return "OK";
+    }
+
+    function renderInventoryTable(products) {
+      const tbody = document.getElementById("inventory-table");
+      if (!products.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-gray-400">No products yet. Add one!</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = products.map(p => `
+        <tr class="hover:bg-gray-50 fade-in">
+          <td class="px-6 py-3 font-medium">${p.name}</td>
+          <td class="px-6 py-3 text-gray-500">${p.category}</td>
+          <td class="px-6 py-3 text-center">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${stockClass(p)}">
+              ${p.stock} <span class="opacity-60">(${stockLabel(p)})</span>
+            </span>
+          </td>
+          <td class="px-6 py-3 text-center text-gray-600">₱${p.unitPrice.toFixed(2)}</td>
+          <td class="px-6 py-3 text-center">
+            <button onclick="quickSell('${p.id}', '${p.name}')"
+              class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-3 py-1 rounded-lg transition">
+              Sell 1
+            </button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function renderProductDropdown(products) {
+      const select = document.getElementById("sale-product");
+      select.innerHTML = `<option value="">Select a product...</option>` +
+        products.map(p => `<option value="${p.id}">${p.name} (Stock: ${p.stock})</option>`).join("");
+    }
+
+    // ─── Sales ────────────────────────────────────────────────────────────────
+
+    async function submitSale(e) {
+      e.preventDefault();
+      setLoading("sale-btn", true);
+      const productId = document.getElementById("sale-product").value;
+      const quantity  = document.getElementById("sale-quantity").value;
+      const cashier   = document.getElementById("sale-cashier").value;
+
+      try {
+        const res = await apiFetch("/api/sale", {
+          method: "POST",
+          body: JSON.stringify({ productId, quantity: Number(quantity), cashier }),
+        });
+        showToast(`${res.message} — Stock now: ${res.newStock}` + (res.alertCreated ? " ⚠️ Low stock alert created!" : ""), res.alertCreated ? "warning" : "success");
+        document.getElementById("sale-form").reset();
+        refreshAll();
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        setLoading("sale-btn", false);
+      }
+    }
+
+    async function quickSell(productId, productName) {
+      try {
+        const cashier = document.getElementById("sale-cashier").value || "Staff";
+        const res = await apiFetch("/api/sale", {
+          method: "POST",
+          body: JSON.stringify({ productId, quantity: 1, cashier }),
+        });
+        showToast(`Sold 1x ${productName} — Stock: ${res.newStock}` + (res.alertCreated ? " ⚠️ Low stock!" : ""), res.alertCreated ? "warning" : "success");
+        refreshAll();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function loadSalesLog() {
+      try {
+        const sales = await apiFetch("/api/sales?limit=20");
+        const tbody = document.getElementById("sales-table");
+        if (!sales.length) {
+          tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-gray-400">No sales recorded yet.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = sales.map(s => `
+          <tr class="hover:bg-gray-50 fade-in">
+            <td class="px-6 py-3 text-xs text-gray-400 font-mono">${s.saleId}</td>
+            <td class="px-6 py-3 text-gray-600">${s.date ? new Date(s.date).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</td>
+            <td class="px-6 py-3 text-center">${s.quantitySold}</td>
+            <td class="px-6 py-3 text-right font-medium text-green-700">₱${s.total.toFixed(2)}</td>
+            <td class="px-6 py-3 text-gray-500">${s.cashier}</td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        document.getElementById("sales-table").innerHTML =
+          `<tr><td colspan="5" class="px-6 py-8 text-center text-red-500">Error: ${err.message}</td></tr>`;
+      }
+    }
+
+    // ─── Alerts ──────────────────────────────────────────────────────────────
+
+    async function loadAlerts() {
+      try {
+        const alerts = await apiFetch("/api/alerts");
+        const container = document.getElementById("alerts-list");
+        const countBadge = document.getElementById("alert-count");
+
+        if (!alerts.length) {
+          container.innerHTML = `<p class="text-sm text-gray-400 text-center py-4">All stocked up!</p>`;
+          countBadge.classList.add("hidden");
+          return;
+        }
+
+        countBadge.textContent = alerts.length;
+        countBadge.classList.remove("hidden");
+
+        // Enrich with product name from cache
+        const productMap = Object.fromEntries(productsCache.map(p => [p.id, p]));
+
+        container.innerHTML = alerts.map(alert => {
+          const productId = alert.productIds[0];
+          const product = productMap[productId];
+          const productName = product ? product.name : "Unknown Product";
+          const statusClass = `status-${alert.status}`;
+
+          return `
+            <div class="flex items-start justify-between gap-2 p-3 rounded-lg border border-gray-100 bg-gray-50 fade-in">
+              <div class="min-w-0">
+                <p class="text-sm font-medium truncate">${productName}</p>
+                <p class="text-xs text-gray-500 mt-0.5">Stock: ${alert.currentStock} &bull; ${alert.dateFlagged || ""}</p>
+                <span class="inline-block mt-1 text-xs px-2 py-0.5 rounded-full font-semibold ${statusClass}">${alert.status}</span>
+              </div>
+              <div class="flex flex-col gap-1 shrink-0">
+                ${alert.status === "Pending" ? `
+                  <button onclick="markOrdered('${alert.id}')"
+                    class="text-xs bg-blue-50 hover:bg-blue-100 text-blue-700 px-2 py-1 rounded transition whitespace-nowrap">
+                    Mark Ordered
+                  </button>
+                ` : ""}
+                ${alert.status !== "Done" ? `
+                  <button onclick="resolveAlert('${alert.id}', '${productId}')"
+                    class="text-xs bg-green-50 hover:bg-green-100 text-green-700 px-2 py-1 rounded transition whitespace-nowrap">
+                    Restock
+                  </button>
+                ` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (err) {
+        document.getElementById("alerts-list").innerHTML =
+          `<p class="text-sm text-red-500 text-center py-4">Error: ${err.message}</p>`;
+      }
+    }
+
+    async function markOrdered(alertId) {
+      try {
+        await apiFetch(`/api/alerts/${alertId}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "Ordered" }),
+        });
+        showToast("Marked as Ordered", "info");
+        loadAlerts();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function resolveAlert(alertId, productId) {
+      try {
+        const res = await apiFetch(`/api/alerts/${alertId}/resolve`, {
+          method: "POST",
+          body: JSON.stringify({ productId }),
+        });
+        showToast(`${res.message} — New stock: ${res.newStock}`, "success");
+        refreshAll();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    // ─── Add Product Modal ────────────────────────────────────────────────────
+
+    function openAddProductModal() {
+      document.getElementById("add-product-modal").classList.remove("hidden");
+    }
+
+    function closeAddProductModal() {
+      document.getElementById("add-product-modal").classList.add("hidden");
+      document.getElementById("add-product-form").reset();
+    }
+
+    document.getElementById("add-product-modal").addEventListener("click", function(e) {
+      if (e.target === this) closeAddProductModal();
+    });
+
+    async function submitAddProduct(e) {
+      e.preventDefault();
+      setLoading("ap-btn", true);
+      const body = {
+        name:          document.getElementById("ap-name").value,
+        category:      document.getElementById("ap-category").value,
+        unitPrice:     Number(document.getElementById("ap-price").value),
+        stock:         Number(document.getElementById("ap-stock").value),
+        threshold:     Number(document.getElementById("ap-threshold").value) || 5,
+        reorderAmount: Number(document.getElementById("ap-reorder").value) || 10,
+      };
+
+      try {
+        const res = await apiFetch("/api/inventory", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        showToast(res.message, "success");
+        closeAddProductModal();
+        refreshAll();
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        setLoading("ap-btn", false);
+      }
+    }
+
+    // ─── Refresh ──────────────────────────────────────────────────────────────
+
+    function updateLastUpdated() {
+      const el = document.getElementById("last-updated");
+      el.textContent = `Updated ${new Date().toLocaleTimeString("en-PH")}`;
+      el.classList.remove("hidden");
+    }
+
+    async function refreshAll() {
+      await Promise.all([
+        loadInventory(),
+        loadSalesLog(),
+        loadSummary(),
+      ]);
+      // Alerts depend on productsCache, load after inventory
+      await loadAlerts();
+    }
+
+    // ─── Init ─────────────────────────────────────────────────────────────────
+
+    refreshAll();
+  </script>
+</body>
+</html>
